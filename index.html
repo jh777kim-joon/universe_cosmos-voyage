@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>말하면, 보인다 — 항해 프로토타입 v1</title>
+<style>
+  :root{
+    --ink:#e9e7ff;
+    --dim:#8b88b8;
+    --paper:#05030c;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{height:100%;background:var(--paper);overflow:hidden;}
+  body{
+    font-family:"Noto Serif KR",Georgia,"Times New Roman",serif;
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+    user-select:none;
+    cursor:default;
+  }
+  #stage{position:fixed;inset:0;}
+  canvas{position:absolute;inset:0;display:block;}
+  /* film grain + vignette overlay */
+  #grain{
+    position:fixed;inset:0;pointer-events:none;z-index:5;
+    opacity:.05;mix-blend-mode:screen;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;z-index:4;
+    background:radial-gradient(120% 120% at 50% 50%,transparent 55%,rgba(2,1,6,.85) 100%);
+  }
+  /* UI layer */
+  .ui{position:fixed;z-index:10;pointer-events:none;}
+  #topline{
+    top:34px;left:0;right:0;text-align:center;
+    letter-spacing:.5em;font-size:11px;color:var(--dim);
+    text-transform:uppercase;
+  }
+  #title{
+    top:62px;left:0;right:0;text-align:center;
+    font-size:clamp(22px,3.4vw,40px);font-weight:600;letter-spacing:.02em;
+    opacity:.92;transition:opacity .6s;
+  }
+  #hint{
+    bottom:34px;left:0;right:0;text-align:center;
+    font-size:13px;color:var(--dim);letter-spacing:.05em;
+    transition:opacity .6s;
+  }
+  /* arrival panel */
+  #arrive{
+    position:fixed;inset:0;z-index:9;pointer-events:none;
+    display:flex;flex-direction:column;justify-content:center;align-items:center;
+    text-align:center;opacity:0;transition:opacity 1.2s ease;
+    padding:24px;
+  }
+  #arrive.show{opacity:1;}
+  #arrName{
+    font-size:clamp(40px,8vw,96px);font-weight:600;line-height:1.05;
+    letter-spacing:.01em;
+    text-shadow:0 0 40px rgba(255,255,255,.25);
+  }
+  #arrSub{
+    margin-top:22px;font-size:clamp(15px,1.8vw,20px);color:#d7d4ff;
+    letter-spacing:.04em;max-width:30ch;opacity:.9;
+  }
+  #speak{
+    margin-top:54px;pointer-events:auto;display:flex;gap:0;align-items:center;
+    border:1px solid rgba(255,255,255,.18);border-radius:999px;
+    background:rgba(255,255,255,.04);backdrop-filter:blur(6px);
+    padding:6px 6px 6px 22px;width:min(440px,82vw);
+    transition:border-color .4s,box-shadow .4s;
+  }
+  #speak:focus-within{border-color:rgba(255,255,255,.45);box-shadow:0 0 30px rgba(160,140,255,.25);}
+  #speak input{
+    flex:1;background:transparent;border:0;outline:0;color:var(--ink);
+    font-family:inherit;font-size:15px;letter-spacing:.02em;
+  }
+  #speak input::placeholder{color:rgba(180,176,220,.55);}
+  #speak button{
+    pointer-events:auto;cursor:pointer;border:0;border-radius:999px;
+    width:38px;height:38px;color:#08040f;font-size:16px;
+    background:rgba(255,255,255,.85);transition:transform .2s;
+  }
+  #speak button:hover{transform:scale(1.08);}
+  #back{
+    position:fixed;top:30px;left:30px;z-index:11;pointer-events:auto;cursor:pointer;
+    border:1px solid rgba(255,255,255,.16);border-radius:999px;
+    background:rgba(255,255,255,.03);color:var(--dim);
+    padding:9px 18px;font-family:inherit;font-size:12px;letter-spacing:.15em;
+    opacity:0;transition:opacity .6s,color .3s,border-color .3s;text-transform:uppercase;
+  }
+  #back.show{opacity:1;}
+  #back:hover{color:var(--ink);border-color:rgba(255,255,255,.4);}
+  #note{
+    position:fixed;bottom:22px;right:26px;z-index:11;
+    font-size:11px;color:rgba(139,136,184,.5);letter-spacing:.08em;pointer-events:none;
+  }
+  .interactive{cursor:pointer;}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="vignette"></div>
+<div id="grain"></div>
+
+<div id="topline" class="ui">COSMOS · AUTHORED BY WORDS</div>
+<div id="title" class="ui">성단을 하나 고르세요</div>
+<div id="hint" class="ui">빛나는 점에 다가가 클릭하면 — 그곳까지 날아갑니다</div>
+
+<button id="back">← 성단 지도로</button>
+
+<div id="arrive">
+  <div id="arrName"></div>
+  <div id="arrSub"></div>
+  <div id="speak">
+    <input id="speakInput" type="text" placeholder="이 우주에게 말을 걸어보세요…" />
+    <button id="speakBtn" title="말하면, 보인다">→</button>
+  </div>
+</div>
+
+<div id="note">v1 · 클릭→비행→도착 루프 검증용</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W=0,H=0,DPR=Math.min(window.devicePixelRatio||1,2);
+
+  function resize(){
+    W=window.innerWidth; H=window.innerHeight;
+    canvas.width=W*DPR; canvas.height=H*DPR;
+    canvas.style.width=W+'px'; canvas.style.height=H+'px';
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    layoutClusters();
+  }
+  window.addEventListener('resize',resize);
+
+  // ---- 다섯 성단: 이름 + 정서 + 색 (서사를 입힌다) ----
+  const CLUSTERS = [
+    {key:'serene', name:'고요의 자리', sub:'숨을 한 번 내려놓는 곳.', col:[120,180,255], col2:[80,120,230]},
+    {key:'ember',  name:'잉걸불 성운', sub:'식지 않는 불씨가 도는 자리.', col:[255,150,90], col2:[230,70,130]},
+    {key:'glass',  name:'유리 바다',   sub:'빛이 천천히 부서지는 바다.', col:[120,240,220], col2:[90,170,255]},
+    {key:'gate',   name:'자줏빛 문',   sub:'다음으로 건너가는 문.', col:[190,120,255], col2:[120,80,230]},
+    {key:'first',  name:'첫 별',       sub:'모든 항해가 시작된 점.', col:[255,225,150], col2:[255,150,120]},
+  ];
+
+  function layoutClusters(){
+    // 방사형 + 중앙: 중앙에 '첫 별', 나머지 4개는 둘레에
+    const cx=W/2, cy=H/2;
+    const r=Math.min(W,H)*0.30;
+    const ring=[CLUSTERS[0],CLUSTERS[1],CLUSTERS[2],CLUSTERS[3]];
+    ring.forEach((cl,i)=>{
+      const a=-Math.PI/2 + i*(Math.PI*2/4) + 0.35;
+      cl.x=cx+Math.cos(a)*r;
+      cl.y=cy+Math.sin(a)*r*0.82;
+      cl.base=22;
+    });
+    CLUSTERS[4].x=cx; CLUSTERS[4].y=cy; CLUSTERS[4].base=30;
+  }
+
+  // ---- 별 필드 (시차 깊이) ----
+  let stars=[];
+  function makeStars(){
+    stars=[];
+    const n=Math.round((W*H)/4200);
+    for(let i=0;i<n;i++){
+      stars.push({
+        x:Math.random()*W, y:Math.random()*H,
+        z:Math.random()*0.9+0.1,            // 깊이
+        s:Math.random()*1.3+0.2,
+        tw:Math.random()*Math.PI*2
+      });
+    }
+  }
+
+  // ---- 상태머신 ----
+  let state='map';          // map | warp | arrive
+  let t=0;                  // 전역 시간
+  let mouse={x:W/2,y:H/2};
+  let target=null;          // 비행 목적지 cluster
+  let warpT=0;              // 0..1
+  let flash=0;
+  let streaks=[];
+
+  const titleEl=document.getElementById('title');
+  const hintEl=document.getElementById('hint');
+  const toplineEl=document.getElementById('topline');
+  const arriveEl=document.getElementById('arrive');
+  const arrName=document.getElementById('arrName');
+  const arrSub=document.getElementById('arrSub');
+  const backBtn=document.getElementById('back');
+
+  window.addEventListener('mousemove',e=>{mouse.x=e.clientX;mouse.y=e.clientY;updateCursor();});
+
+  function dist(ax,ay,bx,by){return Math.hypot(ax-bx,ay-by);}
+  function hovered(){
+    if(state!=='map')return null;
+    for(const cl of CLUSTERS){
+      if(dist(mouse.x,mouse.y,cl.x,cl.y) < cl.base+34) return cl;
+    }
+    return null;
+  }
+  function updateCursor(){
+    document.body.style.cursor = (state==='map'&&hovered())?'pointer':'default';
+  }
+
+  canvas.addEventListener('click',()=>{
+    if(state==='map'){
+      const cl=hovered();
+      if(cl) startWarp(cl);
+    }
+  });
+
+  function startWarp(cl){
+    target=cl; state='warp'; warpT=0; flash=0; streaks=[];
+    // 화면 전체에서 목적지 방향으로 빨려드는 스트릭 생성
+    for(let i=0;i<420;i++){
+      const a=Math.random()*Math.PI*2;
+      const rad=Math.random()*Math.max(W,H)*0.7+40;
+      streaks.push({
+        x:cl.x+Math.cos(a)*rad, y:cl.y+Math.sin(a)*rad,
+        len:0, sp:Math.random()*0.5+0.5
+      });
+    }
+    titleEl.style.opacity=0; hintEl.style.opacity=0; toplineEl.style.opacity=0;
+  }
+
+  function arrive(){
+    state='arrive';
+    arrName.textContent=target.name;
+    arrSub.textContent=target.sub;
+    arriveEl.classList.add('show');
+    backBtn.classList.add('show');
+  }
+
+  backBtn.addEventListener('click',()=>{
+    arriveEl.classList.remove('show');
+    backBtn.classList.remove('show');
+    setTimeout(()=>{
+      state='map'; target=null; flash=0;
+      titleEl.style.opacity=.92; hintEl.style.opacity=1; toplineEl.style.opacity=1;
+    },500);
+  });
+  // placeholder: '말하면, 보인다'의 미래 — 지금은 가벼운 피드백만
+  document.getElementById('speakBtn').addEventListener('click',pulseSpeak);
+  document.getElementById('speakInput').addEventListener('keydown',e=>{if(e.key==='Enter')pulseSpeak();});
+  function pulseSpeak(){
+    const inp=document.getElementById('speakInput');
+    if(!inp.value.trim())return;
+    arrSub.textContent='“'+inp.value.trim()+'” … 이 우주가 당신의 말을 기억합니다.';
+    inp.value='';
+  }
+
+  // ---- 드로잉 ----
+  function drawBackground(col){
+    ctx.fillStyle='rgba(5,3,12,1)';
+    ctx.fillRect(0,0,W,H);
+    if(col){ // 도착 성운 베이스 글로우
+      const g=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,Math.max(W,H)*0.7);
+      g.addColorStop(0,`rgba(${col[0]},${col[1]},${col[2]},0.10)`);
+      g.addColorStop(1,'rgba(5,3,12,0)');
+      ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+    }
+  }
+
+  function drawStars(parX,parY){
+    ctx.globalCompositeOperation='lighter';
+    for(const st of stars){
+      const px=st.x+parX*st.z*40;
+      const py=st.y+parY*st.z*40;
+      const tw=0.5+0.5*Math.sin(t*0.04+st.tw);
+      const a=(0.25+0.55*tw)*st.z;
+      ctx.fillStyle=`rgba(220,225,255,${a})`;
+      ctx.beginPath();
+      ctx.arc(px,py,st.s*(0.7+st.z),0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation='source-over';
+  }
+
+  function drawCluster(cl,hover){
+    const pulse=0.5+0.5*Math.sin(t*0.05+cl.x*0.01);
+    const R=cl.base*(hover?1.5:1.18+pulse*0.18);
+    ctx.globalCompositeOperation='lighter';
+    // 외곽 글로우 (블룸 가짜)
+    for(let k=3;k>=1;k--){
+      const rr=R*(1+k*0.9);
+      const g=ctx.createRadialGradient(cl.x,cl.y,0,cl.x,cl.y,rr);
+      const a=(hover?0.22:0.13)/k;
+      g.addColorStop(0,`rgba(${cl.col[0]},${cl.col[1]},${cl.col[2]},${a})`);
+      g.addColorStop(1,`rgba(${cl.col[0]},${cl.col[1]},${cl.col[2]},0)`);
+      ctx.fillStyle=g;
+      ctx.beginPath();ctx.arc(cl.x,cl.y,rr,0,Math.PI*2);ctx.fill();
+    }
+    // 코어
+    const core=ctx.createRadialGradient(cl.x,cl.y,0,cl.x,cl.y,R*0.6);
+    core.addColorStop(0,'rgba(255,255,255,0.95)');
+    core.addColorStop(0.4,`rgba(${cl.col[0]},${cl.col[1]},${cl.col[2]},0.9)`);
+    core.addColorStop(1,`rgba(${cl.col2[0]},${cl.col2[1]},${cl.col2[2]},0)`);
+    ctx.fillStyle=core;
+    ctx.beginPath();ctx.arc(cl.x,cl.y,R*0.6,0,Math.PI*2);ctx.fill();
+    ctx.globalCompositeOperation='source-over';
+    // 라벨
+    ctx.textAlign='center';
+    ctx.fillStyle=hover?'rgba(255,255,255,0.95)':'rgba(210,206,245,0.62)';
+    ctx.font=`${hover?16:14}px "Noto Serif KR",Georgia,serif`;
+    ctx.fillText(cl.name,cl.x,cl.y+R+26);
+    if(hover){
+      ctx.fillStyle='rgba(160,156,210,0.7)';
+      ctx.font='12px "Noto Serif KR",Georgia,serif';
+      ctx.fillText('클릭하여 비행',cl.x,cl.y+R+46);
+    }
+  }
+
+  function drawWarp(){
+    const cl=target;
+    warpT+=0.012;
+    const ease=warpT*warpT;
+    // 잔상: 반투명 검정으로 트레일
+    ctx.fillStyle='rgba(5,3,12,0.22)';
+    ctx.fillRect(0,0,W,H);
+    ctx.globalCompositeOperation='lighter';
+    for(const s of streaks){
+      const dx=cl.x-s.x, dy=cl.y-s.y;
+      const d=Math.hypot(dx,dy)||1;
+      const speed=(8+ease*120)*s.sp;
+      const nx=dx/d, ny=dy/d;
+      const x2=s.x+nx*speed, y2=s.y+ny*speed;
+      const a=Math.min(0.9,0.15+ease);
+      ctx.strokeStyle=`rgba(${cl.col[0]},${cl.col[1]},${cl.col[2]},${a})`;
+      ctx.lineWidth=1+ease*2.2;
+      ctx.beginPath();ctx.moveTo(s.x,s.y);ctx.lineTo(x2,y2);ctx.stroke();
+      s.x=x2;s.y=y2;
+      if(d<speed+6){ // 중심 도달 → 바깥에서 재생성
+        const a2=Math.random()*Math.PI*2;
+        const rad=Math.max(W,H)*0.7;
+        s.x=cl.x+Math.cos(a2)*rad; s.y=cl.y+Math.sin(a2)*rad;
+      }
+    }
+    // 중심 점점 밝아지는 코어
+    const R=40+ease*Math.max(W,H);
+    const g=ctx.createRadialGradient(cl.x,cl.y,0,cl.x,cl.y,R);
+    g.addColorStop(0,`rgba(255,255,255,${Math.min(1,ease*1.4)})`);
+    g.addColorStop(0.3,`rgba(${cl.col[0]},${cl.col[1]},${cl.col[2]},${ease*0.7})`);
+    g.addColorStop(1,'rgba(5,3,12,0)');
+    ctx.fillStyle=g;ctx.beginPath();ctx.arc(cl.x,cl.y,R,0,Math.PI*2);ctx.fill();
+    ctx.globalCompositeOperation='source-over';
+
+    if(warpT>=1){ // 화이트 플래시 후 도착
+      flash+=0.06;
+      ctx.fillStyle=`rgba(255,255,255,${Math.min(1,flash)})`;
+      ctx.fillRect(0,0,W,H);
+      if(flash>=1.1){ arrive(); }
+    }
+  }
+
+  // 도착 성운: 큰 라디얼 그라데이션 여러 장을 천천히 흘려 부피감
+  let blobs=null;
+  function ensureBlobs(){
+    if(blobs)return;
+    blobs=[];
+    for(let i=0;i<5;i++){
+      blobs.push({
+        ox:(Math.random()-0.5)*0.5, oy:(Math.random()-0.5)*0.5,
+        r:0.35+Math.random()*0.4, ph:Math.random()*Math.PI*2,
+        sp:0.003+Math.random()*0.004
+      });
+    }
+  }
+  function drawNebula(cl){
+    ensureBlobs();
+    drawBackground(cl.col);
+    ctx.globalCompositeOperation='lighter';
+    for(const b of blobs){
+      const cx=W/2 + (b.ox+0.18*Math.sin(t*b.sp+b.ph))*W;
+      const cy=H/2 + (b.oy+0.18*Math.cos(t*b.sp*1.3+b.ph))*H;
+      const rr=Math.max(W,H)*b.r*(0.9+0.1*Math.sin(t*b.sp*2+b.ph));
+      const useCol = (b.ph>3) ? cl.col2 : cl.col;
+      const g=ctx.createRadialGradient(cx,cy,0,cx,cy,rr);
+      g.addColorStop(0,`rgba(${useCol[0]},${useCol[1]},${useCol[2]},0.10)`);
+      g.addColorStop(0.5,`rgba(${useCol[0]},${useCol[1]},${useCol[2]},0.04)`);
+      g.addColorStop(1,'rgba(5,3,12,0)');
+      ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,rr,0,Math.PI*2);ctx.fill();
+    }
+    ctx.globalCompositeOperation='source-over';
+    // 잔별
+    drawStars((mouse.x-W/2)/W,(mouse.y-H/2)/H);
+  }
+
+  // ---- 루프 ----
+  function frame(){
+    t++;
+    if(state==='map'){
+      blobs=null;
+      drawBackground();
+      const parX=(mouse.x-W/2)/W, parY=(mouse.y-H/2)/H;
+      drawStars(parX,parY);
+      const hv=hovered();
+      // 중심에서 각 성단으로 가는 희미한 항로선
+      ctx.globalCompositeOperation='lighter';
+      for(let i=0;i<4;i++){
+        ctx.strokeStyle='rgba(120,120,200,0.06)';
+        ctx.lineWidth=1;
+        ctx.beginPath();ctx.moveTo(CLUSTERS[4].x,CLUSTERS[4].y);
+        ctx.lineTo(CLUSTERS[i].x,CLUSTERS[i].y);ctx.stroke();
+      }
+      ctx.globalCompositeOperation='source-over';
+      for(const cl of CLUSTERS){ drawCluster(cl, hv===cl); }
+      if(hv){ titleEl.textContent=hv.sub; } else { titleEl.textContent='성단을 하나 고르세요'; }
+    } else if(state==='warp'){
+      drawWarp();
+    } else if(state==='arrive'){
+      drawNebula(target);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  resize(); makeStars(); frame();
+  window.addEventListener('resize',()=>{makeStars();});
+})();
+</script>
+</body>
+</html>
